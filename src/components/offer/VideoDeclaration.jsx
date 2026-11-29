@@ -86,23 +86,57 @@ const ReadAloudBanner = ({ script, compact = false }) => (
   </div>
 );
 
+function hasLiveAudioTrack(stream) {
+  if (!stream?.getAudioTracks) return false;
+  return stream.getAudioTracks().some((t) => t && t.readyState === 'live' && t.enabled !== false);
+}
+
+/** Prefer mime types that explicitly include an audio codec (avoid silent video-only containers). */
 function getBestVideoMimeType() {
   if (typeof MediaRecorder === 'undefined') return '';
-  // Prefer H.264 MP4 for reliable Chrome playback from S3; WebM VP9 often blinks at 0:00.
-  const candidates = [
+  // Prefer H.264+AAC / VP8+Opus for reliable Chrome playback from S3 with audio.
+  const withAudio = [
     'video/mp4;codecs=h264,aac',
     'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
-    'video/mp4',
     'video/webm;codecs=vp8,opus',
     'video/webm;codecs=vp9,opus',
-    'video/webm',
   ];
-  for (const candidate of candidates) {
+  for (const candidate of withAudio) {
+    if (MediaRecorder.isTypeSupported(candidate)) {
+      return candidate;
+    }
+  }
+  // Last resort: container only (may be video-only on some browsers — gated by mic checks).
+  const fallback = ['video/mp4', 'video/webm'];
+  for (const candidate of fallback) {
     if (MediaRecorder.isTypeSupported(candidate)) {
       return candidate;
     }
   }
   return '';
+}
+
+/** Best-effort detect missing audio on a review <video> element (browser support varies). */
+function videoElementLikelySilent(videoEl) {
+  if (!videoEl) return false;
+  try {
+    if (typeof videoEl.mozHasAudio === 'boolean') {
+      return videoEl.mozHasAudio === false;
+    }
+    const tracks = videoEl.audioTracks;
+    if (tracks && typeof tracks.length === 'number') {
+      return tracks.length === 0;
+    }
+    if (typeof videoEl.webkitAudioDecodedByteCount === 'number') {
+      // Only trust after some playback; 0 after play can mean silent.
+      if (!videoEl.paused && videoEl.currentTime > 0.3) {
+        return videoEl.webkitAudioDecodedByteCount === 0;
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return false;
 }
 
 function attachPreview(video, stream) {
@@ -139,6 +173,7 @@ const VideoDeclaration = ({
   const [cameraReady, setCameraReady] = useState(false);
   const [permissionDenied, setPermissionDenied] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [audioMissingHint, setAudioMissingHint] = useState(false);
 
   const declarationScript = useMemo(
     () =>
@@ -174,20 +209,30 @@ const VideoDeclaration = ({
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
+      if (!hasLiveAudioTrack(stream)) {
+        stream.getTracks().forEach((track) => track.stop());
+        setCameraReady(false);
+        setPermissionDenied(true);
+        setError(
+          'Microphone not available. Allow microphone access (not camera-only), then tap Allow camera below.'
+        );
+        return;
+      }
       streamRef.current = stream;
       attachPreview(videoRef.current, stream);
       setCameraReady(true);
       setError('');
       setPermissionDenied(false);
+      setAudioMissingHint(false);
     } catch (err) {
       if (isCancelled && isCancelled()) return;
       if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
         setPermissionDenied(true);
         setError('Please allow camera and microphone access, then tap Allow camera below.');
       } else if (err.name === 'NotFoundError') {
-        setError('No camera found on this device.');
+        setError('No camera or microphone found on this device.');
       } else {
-        setError('Could not open camera. Try another browser or device.');
+        setError('Could not open camera/microphone. Try another browser or device.');
       }
     }
   }, []);
@@ -203,12 +248,19 @@ const VideoDeclaration = ({
   const startRecording = useCallback(async () => {
     let stream = streamRef.current;
     const existingTrack = stream?.getVideoTracks?.()[0];
-    if (!stream || !existingTrack || existingTrack.readyState !== 'live') {
+    if (!stream || !existingTrack || existingTrack.readyState !== 'live' || !hasLiveAudioTrack(stream)) {
       await startCamera();
       stream = streamRef.current;
     }
     const liveTrack = stream?.getVideoTracks?.()[0];
     if (!stream || !liveTrack || liveTrack.readyState !== 'live') return;
+    if (!hasLiveAudioTrack(stream)) {
+      setError(
+        'Microphone not available — allow mic access and try again. Video without voice cannot be submitted.'
+      );
+      setPermissionDenied(true);
+      return;
+    }
 
     chunksRef.current = [];
     const session = recordingSessionRef.current + 1;
@@ -224,14 +276,23 @@ const VideoDeclaration = ({
       });
     } catch {
       try {
+        // Keep audioBitsPerSecond when possible so audio stays muxed.
         mediaRecorder = new MediaRecorder(stream, {
           ...(mimeType ? { mimeType } : {}),
-          bitsPerSecond: VIDEO_BITS_PER_SECOND,
+          videoBitsPerSecond: VIDEO_BITS_PER_SECOND,
+          audioBitsPerSecond: 64000,
         });
       } catch {
-        mediaRecorder = mimeType
-          ? new MediaRecorder(stream, { mimeType })
-          : new MediaRecorder(stream);
+        try {
+          mediaRecorder = new MediaRecorder(stream, {
+            ...(mimeType ? { mimeType } : {}),
+            bitsPerSecond: VIDEO_BITS_PER_SECOND,
+          });
+        } catch {
+          mediaRecorder = mimeType
+            ? new MediaRecorder(stream, { mimeType })
+            : new MediaRecorder(stream);
+        }
       }
     }
 
@@ -317,7 +378,24 @@ const VideoDeclaration = ({
     if (!node) return undefined;
     const url = URL.createObjectURL(recordedBlob);
     node.src = url;
+    setAudioMissingHint(false);
+
+    const onLoaded = () => {
+      // Some browsers expose audioTracks only after metadata loads.
+      if (videoElementLikelySilent(node)) {
+        setAudioMissingHint(true);
+      }
+    };
+    const onTimeUpdate = () => {
+      if (videoElementLikelySilent(node)) {
+        setAudioMissingHint(true);
+      }
+    };
+    node.addEventListener('loadedmetadata', onLoaded);
+    node.addEventListener('timeupdate', onTimeUpdate);
     return () => {
+      node.removeEventListener('loadedmetadata', onLoaded);
+      node.removeEventListener('timeupdate', onTimeUpdate);
       URL.revokeObjectURL(url);
       node.removeAttribute('src');
     };
@@ -328,6 +406,8 @@ const VideoDeclaration = ({
     setRecordingTime(0);
     setSubmitted(false);
     setIsRecording(false);
+    setAudioMissingHint(false);
+    setError('');
     if (previewRef.current) previewRef.current.src = '';
     setStep('record');
     onRetry?.();
@@ -338,6 +418,13 @@ const VideoDeclaration = ({
       setError('That recording did not save. Please record again.');
       return;
     }
+    if (audioMissingHint || videoElementLikelySilent(previewRef.current)) {
+      setAudioMissingHint(true);
+      setError(
+        'No voice detected in this recording. Tap Re-record, allow the microphone, and speak clearly.'
+      );
+      return;
+    }
     stopCamera();
     const recordedMime = recordedBlob.type || mediaRecorderRef.current?.mimeType || '';
     const isMp4 = recordedMime.toLowerCase().includes('mp4');
@@ -346,6 +433,7 @@ const VideoDeclaration = ({
     const properBlob = new Blob([recordedBlob], { type: actualMime });
     const file = new File([properBlob], `video_declaration.${ext}`, { type: actualMime });
     setSubmitted(true);
+    setError('');
     onVideoReady(file);
   };
 
@@ -495,6 +583,14 @@ const VideoDeclaration = ({
           )}
 
           <ReadAloudBanner script={declarationScript} compact />
+          <p className="text-center text-xs text-slate-500">
+            Play the video and confirm you can hear your voice before tapping Use this video.
+          </p>
+          {audioMissingHint && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900">
+              No voice detected. Re-record with microphone allowed and speak the declaration aloud.
+            </div>
+          )}
           <div className="relative aspect-video overflow-hidden rounded-lg bg-black shadow-md">
             <video ref={previewRef} controls playsInline className="h-full w-full object-cover" />
           </div>
