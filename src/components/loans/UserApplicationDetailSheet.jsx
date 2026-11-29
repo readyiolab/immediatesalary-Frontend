@@ -19,6 +19,7 @@ import {
   downloadAllApplicationDocuments,
   errorMessageFromBlobResponse,
 } from '@/utils/downloadAllDocuments';
+import { openDigioSession } from '@/lib/utils/digioWebSdk';
 
 export default function UserApplicationDetailSheet({ applicationId, isOpen, onClose }) {
   const [data, setData] = useState(null);
@@ -107,13 +108,28 @@ export default function UserApplicationDetailSheet({ applicationId, isOpen, onCl
         setEkycMessage(payload.message || 'eKYC already completed.');
         return;
       }
-      const url = payload.accessUrl || payload.kycUrl;
-      if (!url) {
-        setError('DigiLocker link was not returned. Please try again.');
+      const redirectUrl = `${window.location.origin}/dashboard?digilocker=success`;
+      const mode = await openDigioSession({
+        requestId: payload.requestId,
+        identifier: payload.identifier,
+        tokenId: payload.tokenId,
+        accessUrl: payload.accessUrl || payload.kycUrl,
+        redirectUrl,
+      });
+      if (!mode) {
+        setError(
+          'DigiLocker session could not start (missing Digio identifier/token). Please try again.'
+        );
         return;
       }
-      setKycStatus((prev) => ({ ...(prev || {}), status: 'initiated', accessUrl: url }));
-      window.location.assign(url);
+      setKycStatus((prev) => ({
+        ...(prev || {}),
+        status: 'initiated',
+        accessUrl: payload.accessUrl || payload.kycUrl || null,
+      }));
+      if (mode === 'sdk') {
+        setEkycMessage('DigiLocker opened. Complete Aadhaar and PAN consent in the Digio window.');
+      }
     } catch (err) {
       setError(err.response?.data?.message || err.message || 'Failed to start eKYC');
     } finally {

@@ -18,6 +18,7 @@ import {
 import { useSlotUploads } from './ekyc/useSlotUploads';
 import DigiLockerPanel from './ekyc/DigiLockerPanel';
 import DocumentBackupSection from './ekyc/DocumentBackupSection';
+import { openDigioSession } from '@/lib/utils/digioWebSdk';
 
 export default function EkycVerificationForm({ onSuccess, onClose, reapplicationData, isAdminMode = false, targetUserId = null, applicationId, applicationData = null }) {
   const [aadhaar, setAadhaar] = useState('');
@@ -301,20 +302,35 @@ export default function EkycVerificationForm({ onSuccess, onClose, reapplication
         return;
       }
       const payload = response.data || {};
-      const url = payload.accessUrl || payload.kycUrl;
-      if (url) {
-        setDigilockerStatus('initiated');
-        setSuccess('Opening DigiLocker… Complete Aadhaar and PAN consent, then you will return here.');
-        window.location.assign(url);
-        return;
-      }
       if (payload.alreadyVerified) {
         setDigilockerStatus('verified');
         setSuccess(payload.message || 'eKYC already completed.');
         onSuccess && onSuccess();
         return;
       }
-      setError('DigiLocker link was not returned. Please try again or contact support.');
+
+      const redirectUrl = `${window.location.origin}/dashboard?digilocker=success`;
+      const mode = await openDigioSession({
+        requestId: payload.requestId,
+        identifier: payload.identifier,
+        tokenId: payload.tokenId,
+        accessUrl: payload.accessUrl || payload.kycUrl,
+        redirectUrl,
+      });
+
+      if (mode === 'sdk' || mode === 'redirect') {
+        setDigilockerStatus('initiated');
+        setSuccess(
+          mode === 'sdk'
+            ? 'DigiLocker opened. Complete Aadhaar and PAN consent in the Digio window.'
+            : 'Opening DigiLocker… Complete Aadhaar and PAN consent, then you will return here.'
+        );
+        return;
+      }
+
+      setError(
+        'DigiLocker session could not start (missing Digio identifier/token). Please try again or contact support.'
+      );
     } catch (err) {
       setError(err.response?.data?.message || err.message || 'Failed to start eKYC');
     } finally {

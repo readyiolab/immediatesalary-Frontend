@@ -54,7 +54,26 @@ function loadDigioScript(environment = 'production') {
 }
 
 /**
+ * Digio skip-login URLs must be /#/gateway/login/{id}/{identifier}/{GWT}.
+ * Incomplete links land on Authenticate with "Identifier is missing".
+ */
+export function isValidDigioGatewayLoginUrl(url) {
+  const raw = String(url || '').trim();
+  if (!raw.startsWith('http://') && !raw.startsWith('https://')) return false;
+  const hashIdx = raw.indexOf('#');
+  if (hashIdx < 0) return false;
+  const hash = raw.slice(hashIdx + 1);
+  const match = hash.match(/^\/?gateway\/login\/([^/]+)\/([^/]+)\/([^/?#]+)/i);
+  if (!match) return false;
+  const [, idSeg, idfSeg, tokSeg] = match;
+  if (!idSeg || !idfSeg || !tokSeg) return false;
+  if (/%40/i.test(idfSeg)) return false;
+  return true;
+}
+
+/**
  * Open Digio KYC or eSign via Web SDK when token is present.
+ * Prefer digio.submit(requestId, identifier, tokenId) — never open an incomplete URL.
  * @returns {Promise<'sdk'|'redirect'|null>}
  */
 export async function openDigioSession({
@@ -112,7 +131,7 @@ export async function openDigioSession({
     return 'sdk';
   }
 
-  if (fallbackUrl && typeof window !== 'undefined') {
+  if (fallbackUrl && isValidDigioGatewayLoginUrl(fallbackUrl) && typeof window !== 'undefined') {
     window.location.assign(fallbackUrl);
     return 'redirect';
   }

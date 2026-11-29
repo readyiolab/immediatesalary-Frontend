@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { CheckCircle2, ShieldCheck } from 'lucide-react';
 import { adminAPI } from '@/lib/api';
+import { openDigioSession, isValidDigioGatewayLoginUrl } from '@/lib/utils/digioWebSdk';
 
 export default function DigiLockerPanel({
   isAdminMode,
@@ -22,7 +23,6 @@ export default function DigiLockerPanel({
   const isVerified = digilockerVerified || localVerified;
 
   const startAdminDigitap = async (force = true) => {
-    const popup = window.open('about:blank', '_blank');
     setDigioLoading(true);
     setError('');
     setSuccess('');
@@ -30,37 +30,51 @@ export default function DigiLockerPanel({
     try {
       const response = await adminAPI.initiateDigioKYC(applicationId, { force });
       if (response.status !== 1) {
-        popup?.close();
-        setError(response.message || 'Failed to start Digitap KYC');
+        setError(response.message || 'Failed to start Digio KYC');
         return;
       }
       const data = response.data || {};
-      const url = data.accessUrl || data.kycUrl;
-
-      if (url) {
-        setKycLink(url);
-        if (popup && !popup.closed) {
-          popup.location.href = url;
-          setSuccess('Digitap KYC opened in a new tab. Please complete Aadhaar and PAN verification there.');
-        } else {
-          setSuccess('Digitap KYC link ready. Click Open Digitap KYC if popup was blocked.');
-        }
-        return;
-      }
 
       if (data.alreadyVerified) {
-        popup?.close();
         setLocalVerified(true);
         setSuccess(data.message || 'eKYC already completed. Aadhaar and PAN are verified.');
         if (data.ekycStepCompleted) onAlreadyVerified?.();
         return;
       }
 
-      popup?.close();
-      setError('Digitap did not return a KYC link. Try again.');
+      const url = data.accessUrl || data.kycUrl;
+      if (url && isValidDigioGatewayLoginUrl(url)) setKycLink(url);
+
+      const mode = await openDigioSession({
+        requestId: data.requestId,
+        identifier: data.identifier,
+        tokenId: data.tokenId,
+        accessUrl: url,
+        redirectUrl: `${window.location.origin}/dashboard?digilocker=success`,
+      });
+
+      if (mode === 'sdk') {
+        setSuccess('Digio KYC opened. Complete Aadhaar and PAN verification in the Digio window.');
+        return;
+      }
+      if (mode === 'redirect') {
+        setSuccess('Opening Digio KYC…');
+        return;
+      }
+
+      if (url && isValidDigioGatewayLoginUrl(url)) {
+        const popup = window.open(url, '_blank');
+        if (popup) {
+          setSuccess('Digio KYC opened in a new tab.');
+        } else {
+          setSuccess('Digio KYC link ready. Click Open Digio KYC if popup was blocked.');
+        }
+        return;
+      }
+
+      setError('Digio did not return a usable KYC session (identifier/token missing). Try again.');
     } catch (err) {
-      popup?.close();
-      setError(err.response?.data?.message || err.message || 'Failed to start Digitap KYC');
+      setError(err.response?.data?.message || err.message || 'Failed to start Digio KYC');
     } finally {
       setDigioLoading(false);
     }
@@ -165,7 +179,7 @@ export default function DigiLockerPanel({
                   rel="noopener noreferrer"
                   className="mt-1 inline-block text-[11px] font-bold text-indigo-800 underline underline-offset-2"
                 >
-                  Open Digitap KYC
+                  Open Digio KYC
                 </a>
               )}
             </div>
@@ -176,7 +190,7 @@ export default function DigiLockerPanel({
               disabled={digioLoading}
               onClick={() => startAdminDigitap(true)}
             >
-              {digioLoading ? 'Starting…' : 'Start Digitap KYC'}
+              {digioLoading ? 'Starting…' : 'Start Digio KYC'}
             </Button>
           </div>
         )
