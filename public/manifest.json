@@ -1,0 +1,20 @@
+{
+  "short_name": "Immediate Salary",
+  "name": "Immediate Salary - Fast Personal Loans",
+  "icons": [
+    {
+      "src": "/app-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/app-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ],
+  "start_url": ".",
+  "display": "standalone",
+  "theme_color": "#0A2E46",
+  "background_color": "#ffffff"
+}
