@@ -22,6 +22,7 @@ import { Loader2, Upload, X } from 'lucide-react';
 import { uploadToS3, UPLOAD_CATEGORIES } from '@/lib/services/cloudinaryUpload';
 import { formatInr } from '@/components/admin/collections/shared/collectionUi';
 import { useAdminAuth } from '@/contexts/AdminAuthContext';
+import { hasPermission } from '@/lib/permissionUtils';
 
 const PAYMENT_MODES = [
   { value: 'UPI', label: 'UPI' },
@@ -60,8 +61,18 @@ function defaultAmountForType(type, prefill) {
   return '';
 }
 
+function todayIsoDate() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 export default function CollectionPunchModal({ open, onOpenChange, loanApplicationId, onSubmitted }) {
   const { admin } = useAdminAuth();
+  const paymentDatesBlocked = hasPermission(admin?.permissionMap || admin?.permissions, 'system.payment_dates_block', 'can_view')
+    || hasPermission(admin?.permissionMap || admin?.permissions, 'system.payment_dates_block', 'can_edit');
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -467,12 +478,25 @@ export default function CollectionPunchModal({ open, onOpenChange, loanApplicati
               <Input
                 type="date"
                 value={collectionDate}
+                min={prefill.minCollectionDate || undefined}
+                max={prefill.maxCollectionDate || todayIsoDate()}
+                disabled={paymentDatesBlocked || prefill.paymentDateEditable === false}
                 onChange={(e) => handleCollectionDateChange(e.target.value)}
                 className="h-8 text-xs"
               />
               <p className="text-[10px] text-slate-500 leading-snug">
                 Enter when the customer paid, not when you are recording it. The payable amount and late charge are calculated for this date.
               </p>
+              <p className="text-[10px] text-slate-500 leading-snug">
+                Recording date (system): {prefill.recordingDate || todayIsoDate()}
+                {Number(prefill.backdateDays) > 0 ? ` · Backdated by ${prefill.backdateDays} day(s)` : ''}
+                {prefill.requiresElevatedApproval ? ' · Elevated approval required' : ''}
+              </p>
+              {(paymentDatesBlocked || prefill.paymentDateEditable === false) && (
+                <p className="text-[10px] text-amber-700 leading-snug">
+                  Your role cannot backdate payment dates — today is locked.
+                </p>
+              )}
               {Number(prefill.currentEmiDue) > Number(prefill.totalOutstanding) + 0.01 && (
                 <p className="text-[10px] text-amber-700 leading-snug">
                   This date is before a later payment already recorded on the account. The amount collected cannot exceed today&apos;s outstanding balance ({formatInr(prefill.totalOutstanding)}).

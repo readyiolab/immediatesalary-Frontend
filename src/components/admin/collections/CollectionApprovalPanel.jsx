@@ -203,7 +203,7 @@ export default function CollectionApprovalPanel() {
                   </p>
                 </div>
                 <div className="rounded-lg border border-[#E2E8F0] px-3 py-2 bg-[#F8FAFC]/50">
-                  <p className={cn(collectionUi.tableHead, 'normal-case px-0 py-0 bg-transparent')}>Mode / Date</p>
+                  <p className={cn(collectionUi.tableHead, 'normal-case px-0 py-0 bg-transparent')}>Mode / Payment date</p>
                   <p className="font-medium">
                     {reviewPunch.payment_mode || '—'} · {reviewPunch.collection_date || '—'}
                   </p>
@@ -212,6 +212,24 @@ export default function CollectionApprovalPanel() {
               <p className={collectionUi.muted}>
                 Ref: <span className="font-mono">{reviewPunch.reference_no || '—'}</span>
                 {' · '}By {reviewPunch.requested_by_name || '—'}
+                {reviewPunch.requested_at ? (
+                  <>
+                    {' · '}Recorded {String(reviewPunch.requested_at).slice(0, 16).replace('T', ' ')}
+                  </>
+                ) : null}
+                {Number(reviewPunch.requires_elevated_approval) === 1 || Number(reviewPunch.backdate_days) > 30 ? (
+                  <>
+                    {' · '}
+                    <span className="text-amber-700 font-medium">Elevated approval</span>
+                  </>
+                ) : null}
+                {reviewPunch.collection_date && reviewPunch.requested_at
+                && String(reviewPunch.collection_date).slice(0, 10) !== String(reviewPunch.requested_at).slice(0, 10) ? (
+                  <>
+                    {' · '}
+                    <span className="text-sky-700 font-medium">Backdated</span>
+                  </>
+                ) : null}
               </p>
               <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] min-h-[160px] flex items-center justify-center overflow-hidden">
                 {reviewPunch.proof_url ? (

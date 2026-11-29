@@ -132,6 +132,14 @@ export const collectionAPI = {
   approveCollectionPunch: (id, data) => apiClient.post(`/admin/collection/punch/${id}/approve`, data),
   rejectCollectionPunch: (id, data) => apiClient.post(`/admin/collection/punch/${id}/reject`, data),
 
+  // Targets / risk
+  listCollectionTargets: (params = {}) => apiClient.get('/admin/collection/targets', { params }),
+  upsertCollectionTarget: (data) => apiClient.post('/admin/collection/targets', data),
+  getCustomerRisk: (loanApplicationId, { refresh = false } = {}) =>
+    apiClient.get(`/admin/collection/risk/${loanApplicationId}`, {
+      params: refresh ? { refresh: 1 } : undefined,
+    }),
+
   // ==========================================
   // BUCKETS / AGENTS / TODAY WORK
   // ==========================================
