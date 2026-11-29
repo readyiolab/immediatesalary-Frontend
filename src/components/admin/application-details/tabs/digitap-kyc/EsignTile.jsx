@@ -115,7 +115,7 @@ export default function EsignTile({
                         <div className="flex flex-wrap gap-2">
                             {!isReadOnly && esignAwaitingCustomer && (
                                 <>
-                                    {(esignSigningUrl || (isDigioProvider && esignTokenId && esignIdentifier && esignRequestId)) && (
+                                    {(esignSigningUrl || (isDigioProvider && esignRequestId)) && (
                                         <>
                                             <Button
                                                 type="button"
@@ -123,21 +123,21 @@ export default function EsignTile({
                                                 variant="outline"
                                                 className="h-8 px-3 text-[10px] font-semibold border-indigo-200 text-indigo-700"
                                                 onClick={async () => {
-                                                    if (isDigioProvider && esignTokenId && esignIdentifier && esignRequestId) {
+                                                    if (isDigioProvider && esignRequestId) {
                                                         try {
-                                                            await openDigioSession({
+                                                            const mode = await openDigioSession({
                                                                 requestId: esignRequestId,
                                                                 identifier: esignIdentifier,
                                                                 tokenId: esignTokenId,
                                                                 accessUrl: esignSigningUrl,
                                                                 redirectUrl: `${window.location.origin}/dashboard?esign=success`,
                                                             });
-                                                            return;
+                                                            if (mode) return;
                                                         } catch {
-                                                            /* fall through to URL */
+                                                            /* fall through */
                                                         }
                                                     }
-                                                    if (esignSigningUrl) {
+                                                    if (esignSigningUrl && !isDigioProvider) {
                                                         window.open(esignSigningUrl, '_blank', 'noopener,noreferrer');
                                                     }
                                                 }}

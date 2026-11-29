@@ -132,7 +132,7 @@ export default function ESignForm({ applicationId, application, onSuccess, onClo
     setLoading(true);
     
     try {
-      if (isDigioFlow && digioTokenId && digioIdentifier) {
+      if (isDigioFlow) {
         const mode = await openDigioSession({
           requestId,
           identifier: digioIdentifier,
@@ -146,21 +146,18 @@ export default function ESignForm({ applicationId, application, onSuccess, onClo
           onError: (message) => setError(message),
         });
         if (!mode) {
-          setError('Unable to open Digio signing. Please contact support.');
+          setError(
+            'Digio signing session incomplete (identifier/token missing). Ask support to regenerate the e-sign link.'
+          );
         }
         setLoading(false);
         return;
       }
 
       const signingUrl =
-        serverSigningUrl ||
-        (isDigioFlow ? null : buildDigitapEsignStandaloneUrl(requestId));
+        serverSigningUrl || buildDigitapEsignStandaloneUrl(requestId);
       if (!signingUrl) {
-        setError(
-          isDigioFlow
-            ? 'Digio signing token missing. Ask support to regenerate the e-sign link.'
-            : 'Unable to open signing page. Please contact support.'
-        );
+        setError('Unable to open signing page. Please contact support.');
         setLoading(false);
         return;
       }
