@@ -15,6 +15,8 @@ import { BRAND_NAME } from '@/config/brand';
 const MAX_RECORDING_TIME = 90;
 const MIN_RECORDING_BYTES = 20 * 1024;
 const VIDEO_BITS_PER_SECOND = 400000;
+/** Normalized peak (0–1) above which we treat the take as having voice activity. */
+const VOICE_ACTIVITY_PEAK_THRESHOLD = 0.02;
 const PLACEHOLDER = '____';
 const COMPANY_NAME = `${BRAND_NAME} `;
 
@@ -116,16 +118,16 @@ function getBestVideoMimeType() {
   return '';
 }
 
-/** Best-effort detect missing audio on a review <video> element (browser support varies). */
-function videoElementLikelySilent(videoEl) {
+/**
+ * Strong evidence that a review <video> has no audio track/data.
+ * Do NOT use audioTracks.length — Chrome exposes an empty AudioTrackList even when
+ * the file has Opus/AAC (AudioTrack API disabled by default), which caused false blocks.
+ */
+function videoElementConfirmedSilent(videoEl) {
   if (!videoEl) return false;
   try {
     if (typeof videoEl.mozHasAudio === 'boolean') {
       return videoEl.mozHasAudio === false;
-    }
-    const tracks = videoEl.audioTracks;
-    if (tracks && typeof tracks.length === 'number') {
-      return tracks.length === 0;
     }
     if (typeof videoEl.webkitAudioDecodedByteCount === 'number') {
       // Only trust after some playback; 0 after play can mean silent.
@@ -164,6 +166,13 @@ const VideoDeclaration = ({
   const streamRef = useRef(null);
   const chunksRef = useRef([]);
   const recordingSessionRef = useRef(0);
+  /** True when MediaRecorder.start had a live audio track. */
+  const recordingHadLiveAudioRef = useRef(false);
+  /** Peak normalized amplitude seen while recording (0–1). */
+  const recordingPeakAmplitudeRef = useRef(0);
+  /** True only when AnalyserNode metering actually started for this take. */
+  const audioMeterStartedRef = useRef(false);
+  const audioMeterRef = useRef(null); // { ctx, rafId }
 
   const [step, setStep] = useState('record');
   const [isRecording, setIsRecording] = useState(false);
@@ -237,13 +246,79 @@ const VideoDeclaration = ({
     }
   }, []);
 
+  const stopAudioMeter = useCallback(() => {
+    const meter = audioMeterRef.current;
+    if (!meter) return;
+    if (meter.rafId != null) {
+      cancelAnimationFrame(meter.rafId);
+    }
+    try {
+      meter.ctx?.close?.();
+    } catch {
+      /* ignore */
+    }
+    audioMeterRef.current = null;
+  }, []);
+
+  const startAudioMeter = useCallback(
+    (stream) => {
+      stopAudioMeter();
+      recordingPeakAmplitudeRef.current = 0;
+      audioMeterStartedRef.current = false;
+      if (
+        !stream ||
+        (typeof window.AudioContext === 'undefined' && typeof window.webkitAudioContext === 'undefined')
+      ) {
+        return;
+      }
+      try {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        const ctx = new Ctx();
+        const source = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.3;
+        source.connect(analyser);
+        const data = new Uint8Array(analyser.fftSize);
+
+        const tick = () => {
+          analyser.getByteTimeDomainData(data);
+          let peak = 0;
+          for (let i = 0; i < data.length; i += 1) {
+            const amp = Math.abs(data[i] - 128) / 128;
+            if (amp > peak) peak = amp;
+          }
+          if (peak > recordingPeakAmplitudeRef.current) {
+            recordingPeakAmplitudeRef.current = peak;
+          }
+          const meter = audioMeterRef.current;
+          if (meter) {
+            meter.rafId = requestAnimationFrame(tick);
+          }
+        };
+
+        audioMeterRef.current = { ctx, rafId: null };
+        audioMeterStartedRef.current = true;
+        if (ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
+        }
+        audioMeterRef.current.rafId = requestAnimationFrame(tick);
+      } catch {
+        audioMeterRef.current = null;
+        audioMeterStartedRef.current = false;
+      }
+    },
+    [stopAudioMeter]
+  );
+
   const stopCamera = useCallback(() => {
+    stopAudioMeter();
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
     }
     setCameraReady(false);
-  }, []);
+  }, [stopAudioMeter]);
 
   const startRecording = useCallback(async () => {
     let stream = streamRef.current;
@@ -266,6 +341,9 @@ const VideoDeclaration = ({
     const session = recordingSessionRef.current + 1;
     recordingSessionRef.current = session;
     const mimeType = getBestVideoMimeType();
+    recordingHadLiveAudioRef.current = true;
+    recordingPeakAmplitudeRef.current = 0;
+    audioMeterStartedRef.current = false;
 
     let mediaRecorder;
     try {
@@ -301,6 +379,7 @@ const VideoDeclaration = ({
     };
 
     mediaRecorder.onstop = () => {
+      stopAudioMeter();
       const actualMime = mediaRecorder.mimeType || mimeType || 'video/webm';
       window.setTimeout(() => {
         if (recordingSessionRef.current !== session) return;
@@ -323,19 +402,21 @@ const VideoDeclaration = ({
     };
 
     mediaRecorderRef.current = mediaRecorder;
+    startAudioMeter(stream);
     mediaRecorder.start(100);
     setIsRecording(true);
     setRecordingTime(0);
     setError('');
-  }, [startCamera, stopCamera]);
+  }, [startCamera, stopCamera, startAudioMeter, stopAudioMeter]);
 
   const stopRecording = useCallback(() => {
+    stopAudioMeter();
     const recorder = mediaRecorderRef.current;
     if (recorder && recorder.state === 'recording') {
       recorder.stop();
     }
     setIsRecording(false);
-  }, []);
+  }, [stopAudioMeter]);
 
   useEffect(() => {
     let interval;
@@ -372,6 +453,23 @@ const VideoDeclaration = ({
     attachPreview(videoRef.current, streamRef.current);
   }, [step, cameraReady]);
 
+  const hadVoiceActivity = () =>
+    recordingPeakAmplitudeRef.current >= VOICE_ACTIVITY_PEAK_THRESHOLD;
+
+  /**
+   * Hard-block only on strong evidence:
+   * - Analyser ran and peak stayed near zero for the whole take, or
+   * - Firefox mozHasAudio / webkit decoded bytes confirm silence after play.
+   * Never block solely because Chrome audioTracks.length === 0.
+   */
+  const shouldBlockForSilence = (videoEl) => {
+    if (hadVoiceActivity()) return false;
+    if (audioMeterStartedRef.current && !hadVoiceActivity()) return true;
+    if (videoElementConfirmedSilent(videoEl)) return true;
+    // Live mic present but meter unavailable and browser inconclusive → allow.
+    return false;
+  };
+
   useEffect(() => {
     if (step !== 'review' || !recordedBlob) return undefined;
     const node = previewRef.current;
@@ -380,28 +478,34 @@ const VideoDeclaration = ({
     node.src = url;
     setAudioMissingHint(false);
 
-    const onLoaded = () => {
-      // Some browsers expose audioTracks only after metadata loads.
-      if (videoElementLikelySilent(node)) {
+    const evaluateHint = () => {
+      if (hadVoiceActivity()) {
+        setAudioMissingHint(false);
+        return;
+      }
+      if (audioMeterStartedRef.current || videoElementConfirmedSilent(node)) {
         setAudioMissingHint(true);
       }
     };
-    const onTimeUpdate = () => {
-      if (videoElementLikelySilent(node)) {
-        setAudioMissingHint(true);
-      }
-    };
-    node.addEventListener('loadedmetadata', onLoaded);
-    node.addEventListener('timeupdate', onTimeUpdate);
+    node.addEventListener('loadedmetadata', evaluateHint);
+    node.addEventListener('timeupdate', evaluateHint);
+    // Immediate hint if metering already proved silence (no need to wait for play).
+    if (audioMeterStartedRef.current && !hadVoiceActivity()) {
+      setAudioMissingHint(true);
+    }
     return () => {
-      node.removeEventListener('loadedmetadata', onLoaded);
-      node.removeEventListener('timeupdate', onTimeUpdate);
+      node.removeEventListener('loadedmetadata', evaluateHint);
+      node.removeEventListener('timeupdate', evaluateHint);
       URL.revokeObjectURL(url);
       node.removeAttribute('src');
     };
   }, [step, recordedBlob]);
 
   const handleRetry = () => {
+    stopAudioMeter();
+    recordingHadLiveAudioRef.current = false;
+    recordingPeakAmplitudeRef.current = 0;
+    audioMeterStartedRef.current = false;
     setRecordedBlob(null);
     setRecordingTime(0);
     setSubmitted(false);
@@ -418,7 +522,9 @@ const VideoDeclaration = ({
       setError('That recording did not save. Please record again.');
       return;
     }
-    if (audioMissingHint || videoElementLikelySilent(previewRef.current)) {
+    // Do not hard-block when live mic was present and heuristics are inconclusive
+    // (Chrome empty audioTracks). Only block on strong silence evidence.
+    if (shouldBlockForSilence(previewRef.current)) {
       setAudioMissingHint(true);
       setError(
         'No voice detected in this recording. Tap Re-record, allow the microphone, and speak clearly.'
