@@ -119,10 +119,14 @@ export default function AdminPaymentGateway() {
           setPagination(raw.pagination || { hasNext: false, showing: { from: 1, to: list.length } });
           setCurrentPage(page);
           if (raw.providerSyncError) {
+            const providerLabel =
+              String(raw.provider || '').toLowerCase() === 'razorpay' ? 'Razorpay' : 'Easebuzz';
             setBanner({
               type: 'error',
-              text: `Showing saved mandate records. Easebuzz could not be reached: ${raw.providerSyncError}`,
+              text: `Showing saved mandate records. ${providerLabel} sync issue: ${raw.providerSyncError}`,
             });
+          } else if (String(raw.provider || '').toLowerCase() === 'razorpay') {
+            setBanner({ type: '', text: '' });
           }
         } else {
           setBanner({ type: 'error', text: res?.message || 'Failed to fetch customer mandates.' });
@@ -192,9 +196,13 @@ export default function AdminPaymentGateway() {
       const data = res?.data || res || {};
       const newStatus = String(data.status || '').toLowerCase();
       if (!['registered', 'pending', 'failed'].includes(newStatus)) {
-        throw new Error('Easebuzz did not confirm a mandate status. Please retry shortly.');
+        throw new Error('Provider did not confirm a mandate status. Please retry shortly.');
       }
       const newUmrn = data.umrn || mandate.umrn;
+      const providerLabel =
+        String(data.provider || mandate.provider || 'razorpay').toLowerCase() === 'razorpay'
+          ? 'Razorpay'
+          : 'Easebuzz';
       setMandates((prev) =>
         prev.map((m) =>
           (m.id && m.id === mandate.id) ||
@@ -205,14 +213,17 @@ export default function AdminPaymentGateway() {
       );
       setBanner({
         type: newStatus === 'failed' ? 'error' : 'success',
-        text: `Easebuzz confirmed mandate status: ${statusLabel(newStatus)}${
+        text: `${providerLabel} confirmed mandate status: ${statusLabel(newStatus)}${
           newUmrn && newUmrn !== 'Pending' ? ` · UMRN: ${newUmrn}` : ''
         }`,
       });
+      if (newStatus === 'registered') {
+        loadMandates(currentPage);
+      }
     } catch (err) {
       setBanner({
         type: 'error',
-        text: err.response?.data?.message || err.message || 'Failed to sync mandate with Easebuzz',
+        text: err.response?.data?.message || err.message || 'Failed to sync mandate status',
       });
     } finally {
       setSyncingMandateId(null);
