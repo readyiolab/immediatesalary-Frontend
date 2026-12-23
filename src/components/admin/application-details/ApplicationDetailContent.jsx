@@ -248,6 +248,7 @@ export default function ApplicationDetailContent() {
     const showPunchUpdate = canShowPunchUpdateButton({
         loanApp,
         mandateRegistration,
+        esignDocs: data?.esignDocs,
         role: staffRole,
     });
     const canShowCollection =

@@ -72,17 +72,14 @@ export default function DisbursementTab() {
     );
   }
 
-  const hasCombinedAgreement = data?.esignDocs?.find(
+  const hasSignedAgreement = data?.esignDocs?.some(
     (d) =>
       ['loan_agreement', 'combined_agreement'].includes(d.document_type) &&
-      (d.document_url || d.signed_document_url)
+      ['signed', 'completed', 'success'].includes(
+        String(d.esign_status || d.status || '').toLowerCase()
+      )
   );
-  const isEsignCompleted =
-    loanApp.esign_status === 'completed' ||
-    (hasCombinedAgreement &&
-      (loanApp.application_status === 'esign_completed' ||
-        loanApp.application_status === 'mandate_pending' ||
-        loanApp.application_status === 'payment_pending'));
+  const isEsignCompleted = hasSignedAgreement;
   const isSanctioned = [
     'approved',
     'offer_sent',

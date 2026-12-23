@@ -19,20 +19,38 @@ export function canPunchDisbursalRole(role) {
  * Loan-level mandate_status only — matches assertMandateReadyForDisbursal.
  * Do not OR with mandateRegistration.status (stale registered rows can disagree with a failed loan).
  */
-export function isMandateRegisteredForPunch(loanApp, _mandateRegistration) {
+export function isMandateRegisteredForPunch(loanApp) {
   return String(loanApp?.mandate_status || '').toLowerCase() === 'registered';
 }
 
 /**
  * Same readiness as DisbursementTab / Disbursal Sheet: payment_pending + loan mandate registered.
  */
-export function isPunchReady({ loanApp, mandateRegistration } = {}) {
+export function isLoanAgreementSignedForPunch(loanApp, esignDocs = []) {
+  const applicationId = loanApp?.id;
+  if (!applicationId) return false;
+  return esignDocs.some(
+    (doc) =>
+      String(doc.loan_application_id) === String(applicationId) &&
+      ['loan_agreement', 'combined_agreement'].includes(
+        String(doc.document_type || '').toLowerCase()
+      ) &&
+      ['signed', 'completed', 'success'].includes(
+        String(doc.esign_status || doc.status || '').toLowerCase()
+      )
+  );
+}
+
+export function isPunchReady({ loanApp, esignDocs } = {}) {
   if (!loanApp) return false;
   if (String(loanApp.application_status || '').toLowerCase() === 'disbursed') return false;
   if (String(loanApp.application_status || '').toLowerCase() !== 'payment_pending') return false;
-  return isMandateRegisteredForPunch(loanApp, mandateRegistration);
+  return (
+    isMandateRegisteredForPunch(loanApp) &&
+    isLoanAgreementSignedForPunch(loanApp, esignDocs)
+  );
 }
 
-export function canShowPunchUpdateButton({ loanApp, mandateRegistration, role } = {}) {
-  return canPunchDisbursalRole(role) && isPunchReady({ loanApp, mandateRegistration });
+export function canShowPunchUpdateButton({ loanApp, esignDocs, role } = {}) {
+  return canPunchDisbursalRole(role) && isPunchReady({ loanApp, esignDocs });
 }
