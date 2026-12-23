@@ -671,7 +671,7 @@ export default function DigitapKycTab() {
                         lastAction={lastAction}
                         error={error}
                         message={message}
-                        isReadOnly={isReadOnly}
+                        isReadOnly={isReadOnly && (esignComplete || isClosed)}
                         updating={updating}
                         runningAction={runningAction}
                         uploading={uploading}
