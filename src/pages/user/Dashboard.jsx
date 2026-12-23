@@ -1248,7 +1248,16 @@ export default function Dashboard() {
               />
             )}
 
-              {submittedApplication && submittedApplication.application_status === 'esign_pending' && (
+              {submittedApplication &&
+                (
+                  submittedApplication.application_status === 'esign_pending' ||
+                  (
+                    submittedApplication.application_status === 'payment_pending' &&
+                    !['signed', 'completed', 'success'].includes(
+                      String(submittedApplication.esign_status || '').toLowerCase()
+                    )
+                  )
+                ) && (
                 <div className={customerUi.section}>
                     <Suspense fallback={<div className="p-8 flex justify-center"><Spinner className="w-8 h-8 text-slate-400" /></div>}>
                       <ESignForm 

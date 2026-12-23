@@ -40,7 +40,7 @@ jobs:
             git fetch origin main
 
             echo "Updating production code..."
-            git reset --hard origin/main
+            git merge --ff-only origin/main
 
             echo "Deployed commit:"
             git rev-parse --short HEAD
