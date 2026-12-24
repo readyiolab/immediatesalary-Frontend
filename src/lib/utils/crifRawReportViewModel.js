@@ -70,3 +70,28 @@ export function crifRawReportViewModel(rawValue) {
     },
   };
 }
+
+export function mergeCrifTradelines(normalizedRows, rawRows) {
+  const rows = Array.isArray(normalizedRows) ? normalizedRows : [];
+  const fallbackRows = Array.isArray(rawRows) ? rawRows : [];
+  const rawByAccount = new Map(
+    fallbackRows
+      .filter((row) => row?.account_number)
+      .map((row) => [String(row.account_number).trim(), row])
+  );
+  return rows.map((row) => {
+    const fallback = row?.account_number
+      ? rawByAccount.get(String(row.account_number).trim())
+      : null;
+    if (!fallback) return row;
+    return {
+      ...row,
+      credit_guarantor: row.credit_guarantor || fallback.credit_guarantor,
+      account_type: row.account_type || fallback.account_type,
+      installment_amt: row.installment_amt || fallback.installment_amt,
+      open_date: row.open_date || fallback.open_date,
+      closed_date: row.closed_date || fallback.closed_date,
+      payment_history: row.payment_history || fallback.payment_history,
+    };
+  });
+}

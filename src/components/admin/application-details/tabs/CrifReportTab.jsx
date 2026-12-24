@@ -60,7 +60,7 @@ import LoanObligationBar from './crif/LoanObligationBar';
 import EnquirySummary from './crif/EnquirySummary';
 import ConsumerInfoCard from './crif/ConsumerInfoCard';
 import useCrifReportExports from './crif/useCrifReportExports';
-import { crifRawReportViewModel } from '@/lib/utils/crifRawReportViewModel';
+import { crifRawReportViewModel, mergeCrifTradelines } from '@/lib/utils/crifRawReportViewModel';
 
 const HIGH_DPD_DAYS = 30;
 
@@ -350,7 +350,7 @@ export default function CrifReportTab({ onOpenCreditCheck }) {
       ...base,
       summary: mergedSummary,
       tradelines: Array.isArray(base.tradelines) && base.tradelines.length
-        ? base.tradelines
+        ? mergeCrifTradelines(base.tradelines, rawView.tradelines)
         : rawView.tradelines,
       inquiry_history: Array.isArray(base.inquiry_history) && base.inquiry_history.length
         ? base.inquiry_history
