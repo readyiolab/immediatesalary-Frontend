@@ -60,6 +60,7 @@ import LoanObligationBar from './crif/LoanObligationBar';
 import EnquirySummary from './crif/EnquirySummary';
 import ConsumerInfoCard from './crif/ConsumerInfoCard';
 import useCrifReportExports from './crif/useCrifReportExports';
+import { crifRawReportViewModel } from '@/lib/utils/crifRawReportViewModel';
 
 const HIGH_DPD_DAYS = 30;
 
@@ -326,7 +327,36 @@ export default function CrifReportTab({ onOpenCreditCheck }) {
   const loading =
     (bureauDetailLoading && !bureauDetail) ||
     (bureauSummaryLoading && !bureauSummary);
-  const summary = detail || bureauSummary;
+  const rawView = useMemo(() => crifRawReportViewModel(detail?.raw), [detail?.raw]);
+  const summary = useMemo(() => {
+    const base = detail || bureauSummary;
+    if (!base || !rawView) return base;
+    const mergedSummary = { ...(base.summary || {}) };
+    for (const key of [
+      'totalAccounts',
+      'activeAccounts',
+      'closedAccounts',
+      'overdueAccounts',
+      'inquiries6m',
+      'totalOverdueAmount',
+    ]) {
+      const current = Number(mergedSummary[key]);
+      const fromRaw = Number(rawView.summary[key]);
+      if ((!Number.isFinite(current) || current === 0) && Number.isFinite(fromRaw) && fromRaw > 0) {
+        mergedSummary[key] = rawView.summary[key];
+      }
+    }
+    return {
+      ...base,
+      summary: mergedSummary,
+      tradelines: Array.isArray(base.tradelines) && base.tradelines.length
+        ? base.tradelines
+        : rawView.tradelines,
+      inquiry_history: Array.isArray(base.inquiry_history) && base.inquiry_history.length
+        ? base.inquiry_history
+        : rawView.inquiry_history,
+    };
+  }, [detail, bureauSummary, rawView]);
 
   const state = useMemo(() => bureauState(summary), [summary]);
   const band = useMemo(
@@ -349,10 +379,9 @@ export default function CrifReportTab({ onOpenCreditCheck }) {
   }, [summary, state, band.label]);
 
   const allTradelines = useMemo(() => {
-    if (Array.isArray(detail?.tradelines)) return detail.tradelines;
     if (Array.isArray(summary?.tradelines)) return summary.tradelines;
     return [];
-  }, [detail, summary]);
+  }, [summary]);
 
   const monthlyTradelines = useMemo(() => {
     const byMonth = filterTradelinesActiveInMonth(allTradelines, obligationMonth);
@@ -396,8 +425,8 @@ export default function CrifReportTab({ onOpenCreditCheck }) {
   }, []);
 
   const filteredInquiries = useMemo(
-    () => filterInquiriesByWindow(detail?.inquiry_history || [], enquiryWindow),
-    [detail?.inquiry_history, enquiryWindow]
+    () => filterInquiriesByWindow(summary?.inquiry_history || [], enquiryWindow),
+    [summary?.inquiry_history, enquiryWindow]
   );
 
   const canExportExcel = Boolean(summary) || allTradelines.length > 0 || filteredInquiries.length > 0;
@@ -852,7 +881,7 @@ export default function CrifReportTab({ onOpenCreditCheck }) {
           )}
 
           <EnquirySummary
-            inquiries={detail?.inquiry_history}
+            inquiries={summary?.inquiry_history}
             windowDays={enquiryWindow}
             onWindowChange={setEnquiryWindow}
           />
